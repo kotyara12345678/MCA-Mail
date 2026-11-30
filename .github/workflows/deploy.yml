@@ -100,6 +100,21 @@ jobs:
 
             echo '== runtime env from CI secret =='
             printf '%s\n' "$PROD_ENV" > "$ROOT/MCA-phone/prod/.env"
+            # Voice leads are emailed to the managers when the API qualifies or
+            # hands them off; keep the delivery switches and both recipients
+            # identical to the MCA-phone deploy even if PROD_ENV is stale.
+            set_env() {
+              key="$1"; val="$2"
+              if grep -q "^${key}=" "$ROOT/MCA-phone/prod/.env"; then
+                sed -i "s|^${key}=.*|${key}=${val}|" "$ROOT/MCA-phone/prod/.env"
+              else
+                printf '%s=%s\n' "$key" "$val" >> "$ROOT/MCA-phone/prod/.env"
+              fi
+            }
+            set_env EMAIL_MODE auto
+            set_env EMAIL_AUTO_SEND true
+            set_env SEND_MANAGER_CARD true
+            set_env MANAGER_CARD_RECIPIENT "savva.toch@gmail.com,Parkin@mca-log.com"
 
             # Server-local overrides live in an untracked .env.local and win
             # over the secret, so an operator can add a recipient or a switch

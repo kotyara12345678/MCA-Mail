@@ -138,6 +138,33 @@ impl ManagerCard<'_> {
         self.get(field).unwrap_or_else(|| UNKNOWN.to_string())
     }
 
+    /// A voice lead starts with the caller's number in `contact_email` (the
+    /// channel never asks for a mailbox), so printing it under "Email" would
+    /// be misleading. Only an address that looks like one is shown.
+    fn email_or_missing(&self) -> String {
+        let value = self.lead.contact_email.trim();
+        if value.contains('@') && !value.contains(' ') {
+            value.to_string()
+        } else {
+            UNKNOWN.to_string()
+        }
+    }
+
+    /// Fall back to the calling number when the agent never stored a separate
+    /// contact phone: on a voice lead that number is the contact detail.
+    fn phone_or_missing(&self) -> String {
+        self.get(RequirementField::ContactPhone)
+            .or_else(|| {
+                self.lead
+                    .callback_phone
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| UNKNOWN.to_string())
+    }
+
     fn quantity(&self, field: RequirementField) -> String {
         quantity_of(self.requirements, field)
     }
@@ -185,8 +212,8 @@ impl ManagerCard<'_> {
         vec![
             ("Компания", self.need(RequirementField::CompanyName)),
             ("Контакт", self.need(RequirementField::ContactName)),
-            ("Email", self.lead.contact_email.clone()),
-            ("Телефон", self.need(RequirementField::ContactPhone)),
+            ("Email", self.email_or_missing()),
+            ("Телефон", self.phone_or_missing()),
             ("Продукт / груз", self.need(RequirementField::GoodsName)),
             ("Вес", weight),
             ("Объём", volume),

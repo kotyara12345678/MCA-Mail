@@ -21,7 +21,7 @@ use crate::error::AppError;
 use crate::persistence::api_key_repo::Role;
 use crate::persistence::audit_repo::{self, AuditEntry, Outcome as AuditOutcome};
 use crate::persistence::{handoff_repo, lead_repo, requirement_repo, voice_repo};
-use crate::voice::{self, handoff, order_card, phone, InputRequirement};
+use crate::voice::{self, handoff, manager_notice, order_card, phone, InputRequirement};
 
 // ---------------------------------------------------------------------------
 // wire shapes
@@ -465,6 +465,13 @@ async fn qualify(
         if lead.status != LeadStatus::Qualified {
             lead_repo::update_status(&state.pool, lead_id, LeadStatus::Qualified).await?;
         }
+        // "Lead formed" is the moment the managers get the card. Queuing here
+        // (rather than only at finish-call) means a caller who hangs up right
+        // after describing the shipment still reaches them.
+        if let Err(e) = manager_notice::enqueue(&state.pool, state.config.as_deref(), lead_id).await
+        {
+            tracing::warn!(error = %e, %lead_id, "voice manager card not queued");
+        }
         LeadStatus::Qualified
     } else {
         if lead.status == LeadStatus::Qualified {
@@ -509,6 +516,11 @@ async fn request_handoff(
     );
     let handoff_id = handoff_repo::upsert_open(&state.pool, &handoff).await?;
     lead_repo::lock_automation(&state.pool, lead_id).await?;
+    // The handoff is the hand-off to a human: send the lead to the configured
+    // managers now, even if the call is cut off before finish-call runs.
+    if let Err(e) = manager_notice::enqueue(&state.pool, state.config.as_deref(), lead_id).await {
+        tracing::warn!(error = %e, %lead_id, "voice manager card not queued");
+    }
     Ok(Json(HandoffResponse {
         handoff_id,
         status: LeadStatus::HandedOff.as_str().to_string(),
@@ -568,6 +580,23 @@ async fn finish_call(
         }
     }
     let status = lead_repo::get(&state.pool, body.lead_id).await?.status;
+    // A failed or abandoned call with no facts is not a lead: no manager card.
+    // Anything the caller did state is worth an email, and the idempotency key
+    // makes this a no-op when qualify/handoff already queued the same rows.
+    let requirements = requirement_repo::all(&state.pool, body.lead_id).await?;
+    let has_facts = requirements.iter().any(|r| {
+        r.value
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|value| !value.is_empty())
+    });
+    if has_facts {
+        if let Err(e) =
+            manager_notice::enqueue(&state.pool, state.config.as_deref(), body.lead_id).await
+        {
+            tracing::warn!(error = %e, lead_id = %body.lead_id, "voice manager card not queued");
+        }
+    }
     // The card follows the transcript and the summary: it renders whatever
     // this call (and earlier ones) left stored. A skip must be auditable —
     // "why is there no email for this lead" has a durable answer here.

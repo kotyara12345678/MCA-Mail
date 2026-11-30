@@ -8,6 +8,7 @@
 
 pub mod fields;
 pub mod handoff;
+pub mod manager_notice;
 pub mod order_card;
 pub mod phone;
 
