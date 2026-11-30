@@ -114,7 +114,14 @@ async fn deliver(
     // every message so a switch to `dry_run` stops delivery on the very next
     // row instead of after a restart.
     let mode = settings_repo::effective_email_mode(pool, config.security.email_mode).await;
-    let context = policy_context(pool, mode, &row).await?;
+    let mut context = policy_context(pool, mode, &row).await?;
+    if kind == OutboundKind::ManagerCard {
+        // An internal notification is not a reply to the customer. A handoff
+        // locks the lead's automation precisely when the manager must be told,
+        // and an unanswered-customer count must not keep the card in the queue.
+        context.automation_locked = false;
+        context.consecutive_replies = 0;
+    }
     let guard = OutboundPolicyGuard::new(
         mode,
         config.security.outbound.clone(),
